@@ -1,62 +1,45 @@
 # MudraAI
 
-Recognising classical dance hand mudras from a webcam or an image. I use MediaPipe to get the hand keypoints, turn them into a few geometric features, and train an XGBoost model on top. Trained on the Sattriya mudra dataset (29 classes).
-
-This is a baseline. It looks at one frame at a time, so there's no motion or temporal info yet.
+Real-time recognition of classical Sattriya dance hand mudras (29 classes) from a webcam using **MediaPipe** 3D hand landmarks, **canonical palm-frame alignment**, **100 geometric features**, and a calibrated **RBF-SVM** classifier with motion-aware real-time tracking.
 
 ## How it works
 
-1. MediaPipe finds 21 landmarks on the hand.
-2. The landmarks are shifted so the wrist is the origin and scaled by hand size, so position and distance from the camera don't matter.
-3. From those I compute 33 features: 13 joint angles and 20 distances (fingertip to wrist, tip to tip, and a few others).
-4. XGBoost predicts the mudra.
-5. A One-Class SVM sits in front of it and rejects poses that don't look like any mudra, otherwise the classifier would always guess something.
-
-## Results
-
-About 81% accuracy on the held-out test split. Some mudras get mixed up a lot (Singhamukha, Krishnasarmukha, Dhanu, Sarpashira).
-
-The dataset images are tiny (200x200), and MediaPipe misses the hand on a lot of them. I upscale and pad the image and retry, which gets detection up to around 82%. The rest are skipped.
+1. **MediaPipe Hands** extracts 21 3D hand landmarks `(x, y, z)`.
+2. **Normalization & Palm-Frame Alignment** (`features.py`): translates landmarks to wrist origin, scales by hand size, and rotates into a canonical 3D palm coordinate frame so predictions are invariant to hand position, distance, and tilt.
+3. **100 Geometric Features**: 60 canonical 3D coordinates, 15 joint/wrist angles, all 10 pairwise fingertip distances, 5 fingertip-to-wrist curl distances, 5 tip-to-MCP distances, and 5 finger extension ratios.
+4. **3D Viewpoint Augmentation**: during training, landmarks are augmented with random 3D rotations, scale jitter, left/right mirroring, and Gaussian noise for real-webcam generalization.
+5. **Classifier & Real-Time Tracking**: benchmarks RBF-SVM, MLP, regularized XGBoost, and a soft-voting ensemble, saving the best model (**RBF-SVM**, **86.59%** accuracy on 246 unseen test hands, 0.86 macro F1). The live webcam demo adds EMA smoothing, velocity gating, label hysteresis, and top-3 confidence bars.
 
 ## Setup
 
 Python 3.11.
 
-```
+```powershell
 pip install -r requirements.txt
 ```
 
-Download the Sattriya dataset and put the folder next to this one. The path is set in `config.py`.
+Place the Sattriya dataset folder next to `final/` (path configured in `config.py`).
 
 ## Running it
 
-```
-python 01_prepare_data.py       # images -> csv files
-python 02_train_classifier.py   # trains XGBoost
-python 03_train_gatekeeper.py   # trains the one-class SVM
-python 04_webcam_test.py        # live demo
+```powershell
+cd D:\PROJECTS\mudraAI\final
+python 01_train.py    # extract/cache landmarks & train models -> models/mudra_tracker.joblib
+python 02_webcam.py   # launch real-time webcam tracker
 ```
 
-In the demo, press `g` to toggle the gatekeeper and `q` to quit.
+**Webcam keys:** `t` toggles stability lock & motion gating, `q` or `Esc` quits.
 
 ## Files
 
-- `config.py` - paths and settings
-- `features.py` - landmark normalisation and the 33 features
-- `01_prepare_data.py` - extracts features, splits train/test, adds noisy copies for training
-- `02_train_classifier.py` - classifier
-- `03_train_gatekeeper.py` - anomaly filter
-- `04_webcam_test.py` - webcam demo
-
-There's a longer walkthrough in `DOCUMENTATION.md`.
+- `config.py` — paths and training settings
+- `features.py` — palm-frame alignment, 100 geometric features, and 3D augmentation
+- `01_train.py` — landmark extraction (with caching) and classifier training/benchmarking
+- `02_webcam.py` — real-time webcam tracker with EMA smoothing, motion gating, and top-3 bars
+- `data/landmarks_cache.npz` — cached normalized 3D landmarks
+- `models/mudra_tracker.joblib` — trained classifier bundle
 
 ## Notes
 
-- `mediapipe==0.10.21` is pinned on purpose. Newer versions (1.x) removed the `mp.solutions.hands` API that this code uses.
-- Test set is small (a couple hundred samples), so treat the accuracy number as rough.
-
-## Ideas for later
-
-- Use video and model the motion between frames
-- Try a neural network on the landmarks
-- Collect more data with real webcam images
+- `mediapipe==0.10.21` is pinned on purpose (newer 1.x versions removed `mp.solutions.hands`).
+- See `DOCUMENTATION.md` for a detailed walkthrough.
